@@ -1,13 +1,18 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
-import { InsertUser, users } from "../drizzle/schema";
-import { ENV } from './_core/env';
+import {
+  classes,
+  memberRoles,
+  modalities,
+  modalityModules,
+  modules,
+  roles,
+  users,
+  type InsertUser,
+} from "../drizzle/schema";
+import { ENV } from "./_core/env";
 
-// The managed database closes a connection after about 340 seconds without
-// traffic, and TCP keep-alive does not prevent it. Keep this pool when changing
-// the file: it closes idle connections first, so a request after a quiet period
-// does not pick up a connection the server already dropped.
 const IDLE_TIMEOUT_MS = 240_000;
 const CONNECTION_LOST_CODES = new Set(["PROTOCOL_CONNECTION_LOST", "ECONNRESET", "EPIPE"]);
 
@@ -25,13 +30,10 @@ function createDb(uri: string) {
   const pool = mysql.createPool({
     uri,
     connectionLimit: 10,
-    // mysql2 closes idle connections only when maxIdle is below connectionLimit.
     maxIdle: 5,
     idleTimeout: IDLE_TIMEOUT_MS,
   });
 
-  // Retry a read once on another connection when its connection was lost.
-  // Writes are not retried: a lost connection cannot tell whether they applied.
   for (const method of ["query", "execute"] as const) {
     const run = pool[method].bind(pool) as (...args: unknown[]) => Promise<unknown>;
     const runWithRetry = async (...args: unknown[]) => {
@@ -48,15 +50,15 @@ function createDb(uri: string) {
   return drizzle(pool);
 }
 
-let _db: ReturnType<typeof createDb> | null = null;
+type Db = ReturnType<typeof createDb>;
+let _db: Db | null = null;
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
       _db = createDb(process.env.DATABASE_URL);
     } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
+      console.warn("[Database] Falha ao conectar:", error);
       _db = null;
     }
   }
@@ -64,73 +66,139 @@ export async function getDb() {
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
-  if (!user.openId) {
-    throw new Error("User openId is required for upsert");
-  }
-
+  if (!user.openId) throw new Error("User openId is required for upsert");
   const db = await getDb();
-  if (!db) {
-    throw new Error("Database is not available");
+  if (!db) throw new Error("Database is not available");
+
+  const values: InsertUser = { openId: user.openId };
+  const updateSet: Record<string, unknown> = {};
+  const textFields = ["name", "email", "loginMethod"] as const;
+  for (const field of textFields) {
+    if (user[field] !== undefined) {
+      values[field] = user[field] ?? null;
+      updateSet[field] = user[field] ?? null;
+    }
   }
-
-  try {
-    const values: InsertUser = {
-      openId: user.openId,
-    };
-    const updateSet: Record<string, unknown> = {};
-
-    const textFields = ["name", "email", "loginMethod"] as const;
-    type TextField = (typeof textFields)[number];
-
-    const assignNullable = (field: TextField) => {
-      const value = user[field];
-      if (value === undefined) return;
-      const normalized = value ?? null;
-      values[field] = normalized;
-      updateSet[field] = normalized;
-    };
-
-    textFields.forEach(assignNullable);
-
-    if (user.lastSignedIn !== undefined) {
-      values.lastSignedIn = user.lastSignedIn;
-      updateSet.lastSignedIn = user.lastSignedIn;
-    }
-    if (user.role !== undefined) {
-      values.role = user.role;
-      updateSet.role = user.role;
-    } else if (user.openId === ENV.ownerOpenId) {
-      values.role = 'admin';
-      updateSet.role = 'admin';
-    }
-
-    if (!values.lastSignedIn) {
-      values.lastSignedIn = new Date();
-    }
-
-    if (Object.keys(updateSet).length === 0) {
-      updateSet.lastSignedIn = new Date();
-    }
-
-    await db.insert(users).values(values).onDuplicateKeyUpdate({
-      set: updateSet,
-    });
-  } catch (error) {
-    console.error("[Database] Failed to upsert user:", error);
-    throw error;
+  if (user.lastSignedIn !== undefined) {
+    values.lastSignedIn = user.lastSignedIn;
+    updateSet.lastSignedIn = user.lastSignedIn;
   }
+  if (user.role !== undefined) {
+    values.role = user.role;
+    updateSet.role = user.role;
+  } else if (user.openId === ENV.ownerOpenId) {
+    values.role = "admin";
+    updateSet.role = "admin";
+  }
+  if (user.accessRole !== undefined) {
+    values.accessRole = user.accessRole;
+    updateSet.accessRole = user.accessRole;
+  } else if (user.openId === ENV.ownerOpenId) {
+    values.accessRole = "admin";
+    updateSet.accessRole = "admin";
+  }
+  values.lastSignedIn ??= new Date();
+  if (Object.keys(updateSet).length === 0) updateSet.lastSignedIn = new Date();
+
+  await db.insert(users).values(values).onDuplicateKeyUpdate({ set: updateSet });
 }
 
 export async function getUserByOpenId(openId: string) {
   const db = await getDb();
-  if (!db) {
-    console.warn("[Database] Cannot get user: database not available");
-    return undefined;
-  }
-
+  if (!db) return undefined;
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-
-  return result.length > 0 ? result[0] : undefined;
+  return result[0];
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function recordAudit(input: {
+  userId: number | null;
+  action: string;
+  entity: string;
+  entityId?: number | null;
+  details?: string;
+}) {
+  const db = await getDb();
+  if (!db) return;
+  const { auditLogs } = await import("../drizzle/schema");
+  await db.insert(auditLogs).values({
+    userId: input.userId ?? null,
+    action: input.action,
+    entity: input.entity,
+    entityId: input.entityId ?? null,
+    details: input.details ?? null,
+  });
+}
+
+export async function ensureCatalogSeed() {
+  const db = await getDb();
+  if (!db) return;
+
+  const roleNames = ["Aluno", "Professor", "Voluntário", "Estagiário"];
+  for (const name of roleNames) {
+    const [existing] = await db.select().from(roles).where(eq(roles.name, name)).limit(1);
+    if (!existing) await db.insert(roles).values({ name, active: true });
+  }
+
+  const moduleSeeds = [
+    { name: "São Bento do Sul", city: "São Bento do Sul", state: "SC" },
+    { name: "Piên", city: "Piên", state: "PR" },
+  ];
+  const seededModules: typeof modules.$inferSelect[] = [];
+  for (const seed of moduleSeeds) {
+    const [existing] = await db
+      .select()
+      .from(modules)
+      .where(and(eq(modules.name, seed.name), eq(modules.city, seed.city)))
+      .limit(1);
+    if (existing) seededModules.push(existing);
+    else {
+      await db.insert(modules).values(seed);
+      const [created] = await db
+        .select()
+        .from(modules)
+        .where(and(eq(modules.name, seed.name), eq(modules.city, seed.city)))
+        .limit(1);
+      if (created) seededModules.push(created);
+    }
+  }
+
+  const modalitySeeds = [
+    { name: "Voleibol", description: "Treinamentos e atividades de voleibol." },
+    { name: "Futsal", description: "Treinamentos e atividades de futsal." },
+    { name: "Vôlei de praia", description: "Treinamentos e atividades de vôlei de praia." },
+  ];
+  const seededModalities: typeof modalities.$inferSelect[] = [];
+  for (const seed of modalitySeeds) {
+    const [existing] = await db.select().from(modalities).where(eq(modalities.name, seed.name)).limit(1);
+    if (existing) seededModalities.push(existing);
+    else {
+      await db.insert(modalities).values(seed);
+      const [created] = await db.select().from(modalities).where(eq(modalities.name, seed.name)).limit(1);
+      if (created) seededModalities.push(created);
+    }
+  }
+
+  for (const modality of seededModalities) {
+    for (const module of seededModules) {
+      const [link] = await db
+        .select()
+        .from(modalityModules)
+        .where(and(eq(modalityModules.modalityId, modality.id), eq(modalityModules.moduleId, module.id)))
+        .limit(1);
+      if (!link) await db.insert(modalityModules).values({ modalityId: modality.id, moduleId: module.id });
+    }
+  }
+
+  const firstModule = seededModules[0];
+  const firstModality = seededModalities[0];
+  if (firstModule && firstModality) {
+    for (const name of ["Turma A", "Turma B", "Turma C", "Turma D"]) {
+      const [existing] = await db
+        .select()
+        .from(classes)
+        .where(and(eq(classes.name, name), eq(classes.moduleId, firstModule.id), eq(classes.modalityId, firstModality.id)))
+        .limit(1);
+      if (!existing) await db.insert(classes).values({ name, moduleId: firstModule.id, modalityId: firstModality.id, active: true });
+    }
+  }
+}

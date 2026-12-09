@@ -1,0 +1,14 @@
+{
+  "routes": [
+    { "path": "/", "title": "Dashboard" },
+    { "path": "/membros", "title": "Membros" },
+    { "path": "/unidades", "title": "Unidades" },
+    { "path": "/modalidades", "title": "Modalidades" },
+    { "path": "/turmas", "title": "Turmas" },
+    { "path": "/matriculas", "title": "Matrículas" },
+    { "path": "/atividades", "title": "Atividades" },
+    { "path": "/frequencia", "title": "Frequência" },
+    { "path": "/relatorios", "title": "Relatórios" },
+    { "path": "/administracao", "title": "Administração" }
+  ]
+}
