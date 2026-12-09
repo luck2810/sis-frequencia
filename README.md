@@ -1,22 +1,32 @@
 # SIS FREQUÊNCIA
 
-React / Express / tRPC / Drizzle starter, adapted from the Sandbox web-db-user template.
+Requisitos: Node.js 22.5+ (sem dependências npm; banco SQLite embutido, arquivo `sis.db`).
 
-- `pnpm dev`: development server; honors `PORT` (default 3000).
-- `pnpm build` / `pnpm start`: build and serve `dist/index.js` and `dist/public/`.
-- `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
-- `pnpm check` / `pnpm test`: types and application tests.
+## Executar
+1. `node server.js criar-admin seu@email.com SenhaForte123` (cria o primeiro administrador)
+2. `node server.js` e abra http://localhost:3000 (variáveis: `PORT`, `DB`)
+3. Painel: botão "Painel" no site público.
 
-Start with the Webdev skill's default-template guide. Platform login, storage, payments and service contracts live in its shared references; read the relevant capability before extending its helper.
+## Publicar
+Qualquer VPS/PaaS com Node 22 (ex.: Render, Railway, Fly.io) com disco persistente para `sis.db`. Coloque atrás de HTTPS. Custo: depende do provedor (há planos gratuitos/baratos); o sistema em si não usa serviços pagos.
 
-`server/_core/publicConfig.ts` exposes only named public runtime values. Private keys stay server-side. The platform serves managed `/manus-storage/` assets; the application does not register a second proxy.
+## Testes
+`bash tests/smoke.sh` (API: login, permissões, CPF duplicado, chamada, relatório, rascunho/publicação).
 
-## GitHub Pages
+## Testes adicionais
+`bash tests/downloads.sh` (upload/download restritos a administradores e exportação CSV).
 
-O workflow em `.github/workflows/pages.yml` gera somente a interface estática e publica o conteúdo de `dist/public`. O GitHub Pages não executa o Express, o tRPC, o OAuth nem o banco MySQL; por isso, o sistema completo continua sendo executado no ambiente Manus. O Pages serve como demonstração visual do frontend.
+`bash tests/imagens.sh` (upload de logotipo/imagens: só admin, só PNG/JPG/WebP/GIF até 5 MB).
 
-## Firebase
+`node tests/ui.test.js` (interface em jsdom: navegação, menu mobile, login, cadastro, publicação; requer `npm i jsdom` em /tmp/jt). Não valida layout visual.
 
-É possível migrar a persistência para Firebase Firestore ou Realtime Database, mas isso exige uma alteração de arquitetura. Será necessário adaptar o schema Drizzle, as consultas tRPC, as regras de segurança e a estratégia de autenticação. A configuração atual usa o MySQL gerenciado do Manus e não deve receber credenciais Firebase no repositório público.
+`bash tests/matriculas.sh` (transferência, encerramento, matrícula duplicada, filtros do relatório).
 
-Platform configuration is readable and editable through `webdev.config`. Default settings are initial values, not enforced constraints. The agent may modify the files, commands and configuration or follow the flexible guide for another stack.
+`bash tests/alunos.sh` (cadastro de aluno, matrícula pública, permissões do perfil aluno).
+
+## Status
+Implementado e testado (API): autenticação (scrypt + sessão HttpOnly), perfis aplicados no servidor, CRUD de membros/módulos/modalidades/turmas/matrículas/atividades, frequência, relatório com filtros (turma, período) e exportação CSV (abre no Excel), dashboard, auditoria, Downloads do sistema (apenas admin), site público com rascunho → publicação → versões → restauração (apenas admin).
+Interface testada em jsdom (comportamento). NÃO testada em navegador real nem nas 4 resoluções (layout visual).
+Upload de logotipo e imagens (apenas admin; imagens servidas em /media/ID; use em logo_img, imagem e foto). Matrículas: transferência e encerramento com histórico por membro; atividades com calendário mensal e lista; relatório filtrável por aluno, turma, unidade, modalidade, professor e período.
+Alunos: qualquer pessoa pode criar conta (perfil sempre "aluno", definido no servidor) e ver só a própria área; visitantes navegam sem login e podem pedir matrícula (fica "Pendente" até o admin aprovar/recusar; conta opcional; menores exigem responsável; limite de tentativas por IP).
+Pendente: migração para Firebase (login/dados — decisão futura; hoje a autenticação está isolada no server.js), exportação PDF, recuperação de senha (exige e-mail externo), edição dos links da navegação, verificação visual em navegador real nas 4 resoluções.
